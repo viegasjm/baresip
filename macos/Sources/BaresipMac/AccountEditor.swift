@@ -80,7 +80,8 @@ struct AccountEditor: View {
         }.padding(24).frame(width: 640, height: 560).tint(palette.accent)
         .task {
             let id = account.id
-            do { password = try await Task.detached { try Passwords.load(id) }.value }
+            let directory = store.credentialDirectory
+            do { password = try await Task.detached { try Passwords.load(id, directory: directory) }.value }
             catch { passwordReadFailed = true; validationError = error.localizedDescription }
             passwordLoading = false
         }

@@ -5,9 +5,12 @@ import Darwin
 @MainActor final class Engine {
     private let loopbackOnly: Bool
     private let passwordOverrides: [UUID: String]
-    init(loopbackOnly: Bool = false, passwordOverrides: [UUID: String] = [:]) {
+    private let credentialDirectory: URL?
+    private var loadedAccounts: Set<String> = []
+    init(loopbackOnly: Bool = false, passwordOverrides: [UUID: String] = [:], credentialDirectory: URL? = nil) {
         self.loopbackOnly = loopbackOnly
         self.passwordOverrides = passwordOverrides
+        self.credentialDirectory = credentialDirectory
     }
     var onEvent: (([String: Any]) -> Void)?
     var onOutput: ((String) -> Void)?
@@ -121,12 +124,14 @@ import Darwin
             for account in accounts {
                 do { _ = try await command("uafind", account.aor) }
                 catch { throw AppError.message("The SIP engine did not load \(account.displayName) (\(account.aor)). Check the Engine log. \(error.localizedDescription)") }
+                loadedAccounts.insert(account.aor)
             }
             for account in accounts where registeringAccounts == nil || registeringAccounts!.contains(account.id) {
                 let id = account.id
+                let directory = credentialDirectory
                 let password: String
                 if let supplied = passwordOverrides[id] { password = supplied }
-                else { password = try await Task.detached { try Passwords.load(id) }.value }
+                else { password = try await Task.detached { try Passwords.load(id, directory: directory) }.value }
                 _ = try await command("uafind", account.aor)
                 _ = try await command("uapassword", "\(try Passwords.commandValue(password)) 0")
                 if account.register { _ = try await command("uareg", "300 0") }
@@ -141,9 +146,14 @@ import Darwin
     }
     func register(_ account: SIPAccount, enabled: Bool) async throws {
         if enabled {
+            if !loadedAccounts.contains(account.aor) {
+                _ = try await command("uanew", account.configuration(startRegistration: false))
+                loadedAccounts.insert(account.aor)
+            }
             let password: String
+            let directory = credentialDirectory
             if let supplied = passwordOverrides[account.id] { password = supplied }
-            else { password = try await Task.detached { try Passwords.load(account.id) }.value }
+            else { password = try await Task.detached { try Passwords.load(account.id, directory: directory) }.value }
             _ = try await command("uafind", account.aor)
             _ = try await command("uapassword", "\(try Passwords.commandValue(password)) 0")
         } else { _ = try await command("uafind", account.aor) }
@@ -224,6 +234,7 @@ import Darwin
     }
     func stop() {
         running = false; ready = false
+        loadedAccounts.removeAll()
         generation = UUID()
         connecting?.resume(throwing: AppError.message("Connection cancelled.")); connecting = nil
         connection?.cancel(); connection = nil

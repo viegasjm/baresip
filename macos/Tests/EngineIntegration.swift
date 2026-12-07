@@ -27,21 +27,26 @@ import AVFoundation
     }
     @MainActor static func verifyRegistrationControls(port: String) async throws {
         let a = SIPAccount(username: "registration-a", domain: "127.0.0.1:\(port)", authUser: "registration-a", transport: "UDP")
-        let b = SIPAccount(username: "registration-b", domain: "127.0.0.1:\(port)", authUser: "registration-b", transport: "UDP")
+        var b = SIPAccount(username: "registration-b", domain: "127.0.0.1:\(port)", authUser: "registration-b", transport: "UDP")
         let password = ProcessInfo.processInfo.environment["BARESIP_TEST_PASSWORD"]!
-        let engine = Engine(passwordOverrides: [a.id: password, b.id: password])
         let storage = FileManager.default.temporaryDirectory.appendingPathComponent("registration-\(UUID().uuidString)/accounts.json")
+        let engine = Engine(passwordOverrides: [a.id: password], credentialDirectory: storage.deletingLastPathComponent().appendingPathComponent("credentials"))
         let store = Store(storageURL: storage, engine: engine)
-        defer { store.disconnect() }
-        store.accounts = [a, b]; store.selectedAccount = a.id
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: storage.deletingLastPathComponent()) }
+        store.accounts = [a]; store.selectedAccount = a.id
         store.registrationAction(a)
         try await idle(store)
         try await waitFor("only A registered") { store.connection(for: a).canDial }
+        let requestsBeforeImport = store.diagnostics.registrationEntries(account: a.aor).filter { $0.category == "SIP" && $0.summary.contains("SENT") }.count
+        let archive = AccountArchive(entries: [.init(account: b, password: password)])
+        try require(try store.importAccounts(archive) == 1, "Import did not add B")
+        b = store.accounts.last!
         try require(store.connection(for: b).phase == .offline, "Connecting A must leave B offline")
         try require(store.diagnostics.registrationEntries(account: b.aor).isEmpty, "Offline account unexpectedly sent REGISTER")
         store.registrationAction(b)
         try await idle(store)
         try await waitFor("B registered independently") { store.connection(for: b).canDial }
+        try require(store.diagnostics.registrationEntries(account: a.aor).filter { $0.category == "SIP" && $0.summary.contains("SENT") }.count == requestsBeforeImport, "Importing B restarted A's registration")
         let aRequests = store.diagnostics.registrationEntries(account: a.aor).filter { $0.category == "SIP" && $0.summary.contains("SENT") }.count
         store.registrationAction(b, disconnect: true)
         try await idle(store)
@@ -50,7 +55,7 @@ import AVFoundation
         try await idle(store)
         try await waitFor("B re-registered") { store.connection(for: b).canDial }
         try require(store.diagnostics.registrationEntries(account: a.aor).filter { $0.category == "SIP" && $0.summary.contains("SENT") }.count == aRequests, "Retrying B must not restart A")
-        print("PASS: both explicit-auth-user accounts loaded; independent connect, unregister and retry with digest-auth REGISTER traces")
+        print("PASS: imported B loads into the running engine and authenticates with its saved password; A remains registered; independent unregister and retry")
     }
     @MainActor static func verify() async throws {
         try await verifyRegistrationControls(port: ProcessInfo.processInfo.environment["BARESIP_TEST_SIP_PORT"]!)

@@ -21,6 +21,7 @@ import AppKit
         let work = SIPAccount(label: "Work", username: "alex", domain: "sip.example.test")
         let personal = SIPAccount(label: "Personal", username: "alex-home", domain: "voice.example.test")
         store.accounts = [work, personal]; store.selectedAccount = work.id
+        try? Passwords.save("synthetic-preview-password", for: work.id, directory: store.credentialDirectory)
         store.connected = true; store.activeAccounts = [work.id]
         store.registrations[work.aor] = "Registered"; store.inputMode = .listen
         return store

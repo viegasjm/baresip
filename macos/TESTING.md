@@ -1,4 +1,32 @@
-# Validation — 2026-11-06, version 0.1.16
+# Validation — 2026-12-07, version 0.1.17
+
+Account export/import passed encrypted round-trip with saved SIP passwords,
+connection details, codec ordering and headers. Targeted Store checks cover
+fresh-profile import, preservation of existing accounts/passwords, repeat
+imports, offline state, persisted reload, credential permissions, active-call
+protection and cleanup after account-file write failure. Wrong passwords,
+tampering, invalid formats, unsupported versions and oversized files are
+rejected. The 15 existing protocol/state/credential checks also pass.
+
+The compact UI preview completed Export all accounts -> save encrypted JSON
+-> Import accounts -> wrong-password feedback -> correct-password preview.
+A mixed file added one new account and skipped one existing account, with a
+success message and an offline account in the sidebar. Individual-account
+export showed only that selected account. All UI checks used synthetic data
+and isolated account/credential directories.
+
+A local SIP fixture also verified import while another account is connected:
+the new account loads into the running engine and authenticates using its
+imported password, while the existing account stays registered without a new
+REGISTER. Independent unregister and retry still pass.
+
+The full local regression suite passed: two-account calls across all four
+codecs, file playback and receipt, hold/resume, DTMF, transfer signaling,
+SIP diagnostics and normal-interface TCP loopback calling. The release app
+passed strict deep signature verification and its ZIP passed integrity
+checks with no account data or credential files included.
+
+Earlier call direction validation (0.1.16):
 
 Call direction indicators are a view-only update. The release build and
 compact UI preview verify phone-arrow indicators beside both incoming and

@@ -46,6 +46,9 @@ import AVFoundation
     private var transferExisting: Set<String> = []
     private var registrationTask: Task<Void, Never>?
     private let storageOverride: URL?
+    var credentialDirectory: URL? {
+        storageOverride?.deletingLastPathComponent().appendingPathComponent("credentials", isDirectory: true)
+    }
     private let audioCatalog: () -> AudioDeviceCatalog
     private var storage: URL {
         if let storageOverride { return storageOverride }
@@ -65,7 +68,7 @@ import AVFoundation
         if let account = accounts.first(where: { $0.aor == call.account }) { selectedAccount = account.id }
     }
     init(storageURL: URL? = nil, engine testEngine: Engine? = nil, audioCatalog: @escaping () -> AudioDeviceCatalog = AudioDiagnostics.catalog) {
-        self.engine = testEngine ?? Engine()
+        self.engine = testEngine ?? Engine(credentialDirectory: storageURL?.deletingLastPathComponent().appendingPathComponent("credentials", isDirectory: true))
         self.storageOverride = storageURL
         self.audioCatalog = audioCatalog
         audioDevices = audioCatalog()
@@ -169,7 +172,7 @@ import AVFoundation
         guard !accounts.contains(where: { $0.id != account.id && $0.aor == account.aor }) else {
             throw AppError.message("This SIP address is already configured.")
         }
-        try Passwords.save(password, for: account.id)
+        try Passwords.save(password, for: account.id, directory: credentialDirectory)
         var updated = accounts
         if let index = updated.firstIndex(where: { $0.id == account.id }) { updated[index] = account }
         else { updated.append(account) }
@@ -182,7 +185,7 @@ import AVFoundation
         do {
             let updated = accounts.filter { $0.id != account.id }
             try persist(updated)
-            Passwords.delete(account.id)
+            Passwords.delete(account.id, directory: credentialDirectory)
             accounts = updated; selectedAccount = accounts.first?.id
             if connected { disconnect(); if !accounts.isEmpty { connect() } }
         } catch { self.error = error.localizedDescription }
@@ -191,6 +194,54 @@ import AVFoundation
         try FileManager.default.createDirectory(at: storage.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try JSONEncoder().encode(accounts).write(to: storage, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storage.path)
+    }
+    func accountArchive(for selected: [SIPAccount]) throws -> AccountArchive {
+        let entries = try selected.map { selectedAccount in
+            guard let account = accounts.first(where: { $0.id == selectedAccount.id }) else {
+                throw AppError.message("An account was removed. Close the export and try again.")
+            }
+            return AccountArchive.Entry(account: account, password: try Passwords.load(account.id, directory: credentialDirectory))
+        }
+        let archive = AccountArchive(entries: entries)
+        try archive.validate()
+        return archive
+    }
+
+    func newAccounts(in archive: AccountArchive) -> [AccountArchive.Entry] {
+        let existing = Set(accounts.map { SIPCall.uriIdentity($0.aor) })
+        return archive.entries.filter { !existing.contains(SIPCall.uriIdentity($0.account.aor)) }
+    }
+
+    @discardableResult
+    func importAccounts(_ archive: AccountArchive) throws -> Int {
+        guard calls.isEmpty, !busy else {
+            throw AppError.message("Finish your calls and wait for the current action before importing accounts.")
+        }
+        try archive.validate()
+        let entries = newAccounts(in: archive)
+        guard !entries.isEmpty else { return 0 }
+        var added: [SIPAccount] = []
+        do {
+            for entry in entries {
+                var account = entry.account
+                account.id = UUID()
+                account.headers = account.headers.map { header in
+                    var copy = header
+                    copy.id = UUID()
+                    return copy
+                }
+                added.append(account)
+                try Passwords.save(entry.password, for: account.id, directory: credentialDirectory)
+            }
+            try persist(accounts + added)
+        } catch {
+            for account in added { Passwords.delete(account.id, directory: credentialDirectory) }
+            throw error
+        }
+        accounts.append(contentsOf: added)
+        selectedAccount = added.first?.id
+        note("Imported \(added.count) account\(added.count == 1 ? "" : "s"). Use Connect beside an account to register it.")
+        return added.count
     }
     func refreshAudioDevices() { audioDevices = audioCatalog() }
     func audioDeviceChanged() {

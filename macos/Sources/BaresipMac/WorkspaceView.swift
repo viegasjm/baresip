@@ -41,6 +41,8 @@ struct MainView: View {
     @State private var showAdditionalCall = false
     @State private var showAudioFilePicker = false
     @State private var audioFileCallID: String?
+    @State private var accountTransfer: AccountTransferRequest?
+    @State private var showAccountImport = false
     @FocusState private var destinationFocused: Bool
 
     var body: some View {
@@ -72,6 +74,23 @@ struct MainView: View {
             }
         }
         .sheet(item: $editor) { request in AccountEditor(account: request.account).id(request.id).environmentObject(store) }
+        .sheet(item: $accountTransfer) { request in
+            AccountTransferView(request: request).environmentObject(store)
+        }
+        .fileImporter(isPresented: $showAccountImport, allowedContentTypes: [.json]) { result in
+            do {
+                let url = try result.get()
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let data = try handle.read(upToCount: AccountArchive.maximumFileSize + 1) ?? Data()
+                guard !data.isEmpty, data.count <= AccountArchive.maximumFileSize else {
+                    throw AppError.message("Choose an account export file smaller than 2 MB.")
+                }
+                accountTransfer = AccountTransferRequest(operation: .importFile(data))
+            } catch { store.error = error.localizedDescription }
+        }
         .sheet(isPresented: $showHeaders) {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Headers for the next call").font(.title2.weight(.semibold))
@@ -117,6 +136,15 @@ struct MainView: View {
                 Text("ACCOUNTS").font(.caption2.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
                 Text("\(store.accounts.count)").font(.caption2).foregroundStyle(.tertiary)
                 Spacer()
+                Menu {
+                    Button("Import accounts…") { showAccountImport = true }
+                        .disabled(store.busy || !store.calls.isEmpty)
+                    Button("Export all accounts…") {
+                        accountTransfer = AccountTransferRequest(operation: .export(store.accounts))
+                    }.disabled(store.accounts.isEmpty || store.busy)
+                } label: { Image(systemName: "arrow.up.arrow.down") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("Import or export accounts").accessibilityLabel("Import or export accounts")
                 Button { editor = AccountEditorRequest(account: SIPAccount()) } label: { Image(systemName: "plus") }
                     .buttonStyle(.borderless).help("Add SIP account").disabled(!store.calls.isEmpty || store.busy)
             }.padding(.horizontal, 16).padding(.vertical, 12)
@@ -178,6 +206,10 @@ struct MainView: View {
             .onTapGesture(count: 2) { editor = AccountEditorRequest(account: account) }
     }
     @ViewBuilder private func accountActions(_ account: SIPAccount) -> some View {
+        Button("Export account…") {
+            accountTransfer = AccountTransferRequest(operation: .export([account]))
+        }.disabled(store.busy)
+        Divider()
         Button("Copy account name") { copyAccountText(account.displayName) }
         Button("Copy SIP address") { copyAccountText(account.aor) }
         Divider()

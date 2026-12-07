@@ -9,6 +9,21 @@ A native SwiftUI macOS client backed by Baresip 4.12.0. This first version suppo
 - Default account headers and additional call headers for outgoing INVITEs.
 - Private local password files (no Keychain prompts); account preferences stored separately.
 
+## Version 0.1.17 account export and import
+
+Use the up/down arrows beside Accounts to export all accounts or import a
+saved file. Each account's ellipsis menu also offers Export account.
+Exports contain connection settings, SIP passwords, codec priority, assigned
+numbers and default headers. Choose an export password of at least 10
+characters, then move the encrypted JSON file to the other Mac. Open Import
+accounts there, choose the file, enter that password and confirm the preview.
+
+Existing SIP accounts are skipped. New accounts start offline and can be
+registered with Connect. The export password is required to decrypt the file.
+Encryption uses AES-256-GCM and PBKDF2-HMAC-SHA256 with a random salt and
+600,000 iterations. Import validates all accounts before saving and rolls
+back newly written credentials if account persistence fails.
+
 ## Version 0.1.16 call direction indicators
 
 Call statuses show a phone with an inward arrow for inbound calls and an
